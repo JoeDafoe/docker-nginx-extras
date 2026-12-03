@@ -249,6 +249,10 @@ RUN set -eux; \
         -m 644 \
         "/usr/src/nginx-${NGINX_VERSION}/html/50x.html" \
         /usr/share/nginx/html/50x.html; \
+    install \
+        -m 644 \
+        "/usr/src/nginx-${NGINX_VERSION}/conf/mime.types" \
+        /etc/nginx/mime.types; \
     ln -sfn \
         /usr/lib/nginx/modules \
         /etc/nginx/modules; \
@@ -359,6 +363,7 @@ COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
 COPY --from=builder /usr/lib/nginx /usr/lib/nginx
 COPY --from=builder /usr/local/bin/envsubst /usr/local/bin/envsubst
 COPY --from=builder /usr/share/nginx /usr/share/nginx
+COPY --from=builder /etc/nginx/mime.types /etc/nginx/mime.types
 
 # ------------------------------------------------------------
 # Prepare runtime directories
@@ -427,6 +432,9 @@ RUN set -eux; \
 # ------------------------------------------------------------
 
 RUN set -eux; \
+    test -s /etc/nginx/nginx.conf; \
+    test -s /etc/nginx/mime.types; \
+    test -s /etc/nginx/conf.d/default.conf; \
     nginx -T
 
 EXPOSE 80 443
