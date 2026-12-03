@@ -6,9 +6,9 @@ FROM alpine:3.24
 
 ARG NGINX_VERSION=1.30.8
 ARG MORE_SET_HEADER_VERSION=0.41
-ARG OTEL_REF=v0.1.2
+ARG FANCYINDEX=0.6.0
 ARG SUBS_FILTER_COMMIT=e12e965ac1837ca709709f9a26f572a54d83430e
-ARG OTEL_REF=main
+ARG OTEL_REF=v0.1.2
 
 # ------------------------------------------------------------
 # Environment
@@ -24,110 +24,129 @@ WORKDIR /var/www/html
 
 RUN set -eux; \
     \
-    # Create nginx user and group
     addgroup -S nginx; \
-    adduser -D -S -h /var/cache/nginx -s /sbin/nologin -G nginx nginx; \
+    adduser \
+        -D \
+        -S \
+        -h /var/cache/nginx \
+        -s /sbin/nologin \
+        -G nginx \
+        nginx; \
     \
-    # Install build dependencies
-    apk add --no-cache --virtual .build-deps \
+    apk add \
+        --no-cache \
+        --virtual .build-deps \
         alpine-sdk \
         bash \
+        c-ares-dev \
         cmake \
         curl \
-        git \
-        gnupg \
         gd-dev \
         geoip-dev \
+        git \
+        gnupg \
         libxslt-dev \
         linux-headers \
-        openssl-dev \
-        pcre2-dev \
-        pax-utils \
-        pkgconf \
-        c-ares-dev \
         musl-dev \
+        openssl-dev \
+        pax-utils \
+        pcre2-dev \
+        pkgconf \
         zlib-dev; \
     \
-    # --------------------------------------------------------
-    # Download NGINX source
-    # --------------------------------------------------------
     mkdir -p /usr/src; \
     cd /tmp; \
-    curl -fSL \
-        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" \
-        -o "nginx-${NGINX_VERSION}.tar.gz"; \
-    curl -fSL \
-        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz.asc" \
-        -o "nginx-${NGINX_VERSION}.tar.gz.asc"; \
     \
-    # --------------------------------------------------------
-    # Verify NGINX signature
-    # --------------------------------------------------------
+    curl \
+        --fail \
+        --show-error \
+        --location \
+        --retry 3 \
+        --output "nginx-${NGINX_VERSION}.tar.gz" \
+        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz"; \
+    \
+    curl \
+        --fail \
+        --show-error \
+        --location \
+        --retry 3 \
+        --output "nginx-${NGINX_VERSION}.tar.gz.asc" \
+        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz.asc"; \
+    \
     export GNUPGHOME="$(mktemp -d)"; \
-    curl -fSL \
-        "https://nginx.org/keys/pluknet.key" \
-        -o /tmp/nginx-signing.key; \
+    \
+    curl \
+        --fail \
+        --show-error \
+        --location \
+        --retry 3 \
+        --output /tmp/nginx-signing.key \
+        "https://nginx.org/keys/pluknet.key"; \
     \
     fingerprint="$( \
-        gpg --batch --with-colons \
-            --show-keys /tmp/nginx-signing.key \
+        gpg \
+            --batch \
+            --with-colons \
+            --show-keys \
+            /tmp/nginx-signing.key \
         | awk -F: '$1 == "fpr" {print $10; exit}' \
     )"; \
     \
-    test "$fingerprint" = "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
+    test "${fingerprint}" = "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
     \
-    gpg --batch \
-        --import /tmp/nginx-signing.key; \
+    gpg \
+        --batch \
+        --import \
+        /tmp/nginx-signing.key; \
     \
-    gpg --batch \
+    gpg \
+        --batch \
         --verify \
         "nginx-${NGINX_VERSION}.tar.gz.asc" \
         "nginx-${NGINX_VERSION}.tar.gz"; \
     \
-    rm -rf "$GNUPGHOME" /tmp/nginx-signing.key; \
+    rm -rf \
+        "${GNUPGHOME}" \
+        /tmp/nginx-signing.key; \
     \
-    # --------------------------------------------------------
-    # Extract NGINX
-    # --------------------------------------------------------
-    tar -xzf \
-        "nginx-${NGINX_VERSION}.tar.gz" \
+    tar \
+        -xzf "nginx-${NGINX_VERSION}.tar.gz" \
         -C /usr/src; \
     \
-    # --------------------------------------------------------
-    # Download substitutions filter module
-    # --------------------------------------------------------
-    cd /tmp; \
     git clone \
-        "https://github.com/yaoweibin/ngx_http_substitutions_filter_module.git"; \
+        "https://github.com/yaoweibin/ngx_http_substitutions_filter_module.git" \
+        /tmp/ngx_http_substitutions_filter_module; \
     \
-    git -C /tmp/ngx_http_substitutions_filter_module \
-        checkout -q "$SUBS_FILTER_COMMIT"; \
+    git \
+        -C /tmp/ngx_http_substitutions_filter_module \
+        checkout \
+        --detach \
+        "${SUBS_FILTER_COMMIT}"; \
     \
-    # --------------------------------------------------------
-    # Download headers-more module
-    # --------------------------------------------------------
-    curl -fSL \
-        "https://github.com/openresty/headers-more-nginx-module/archive/v${MORE_SET_HEADER_VERSION}.tar.gz" \
-        -o /tmp/headers-more.tar.gz; \
+    curl \
+        --fail \
+        --show-error \
+        --location \
+        --retry 3 \
+        --output /tmp/headers-more.tar.gz \
+        "https://github.com/openresty/headers-more-nginx-module/archive/v${MORE_SET_HEADER_VERSION}.tar.gz"; \
     \
-    tar -xzf \
-        /tmp/headers-more.tar.gz \
+    tar \
+        -xzf /tmp/headers-more.tar.gz \
         -C /tmp; \
     \
-    # --------------------------------------------------------
-    # Download fancyindex module
-    # --------------------------------------------------------
-    curl -fSL \
-        "https://github.com/aperezdc/ngx-fancyindex/releases/download/v${FANCYINDEX}/ngx-fancyindex-${FANCYINDEX}.tar.xz" \
-        -o /tmp/fancyindex.tar.xz; \
+    curl \
+        --fail \
+        --show-error \
+        --location \
+        --retry 3 \
+        --output /tmp/fancyindex.tar.xz \
+        "https://github.com/aperezdc/ngx-fancyindex/releases/download/v${FANCYINDEX}/ngx-fancyindex-${FANCYINDEX}.tar.xz"; \
     \
-    tar -xf \
-        /tmp/fancyindex.tar.xz \
+    tar \
+        -xf /tmp/fancyindex.tar.xz \
         -C /tmp; \
     \
-    # --------------------------------------------------------
-    # Configure NGINX
-    # --------------------------------------------------------
     cd "/usr/src/nginx-${NGINX_VERSION}"; \
     \
     ./configure \
@@ -178,18 +197,26 @@ RUN set -eux; \
         --add-module="/tmp/ngx-fancyindex-${FANCYINDEX}" \
         --add-module="/tmp/ngx_http_substitutions_filter_module"; \
     \
-        # --------------------------------------------------------
-    # Download OpenTelemetry module
-    # --------------------------------------------------------
     cd /tmp; \
+    \
     git clone \
         --depth 1 \
-        --branch "$OTEL_REF" \
-        "https://github.com/nginx/nginx-otel.git"; \
+        "https://github.com/nginx/nginx-otel.git" \
+        /tmp/nginx-otel; \
     \
-    # --------------------------------------------------------
-    # Build OpenTelemetry against exact NGINX build
-    # --------------------------------------------------------
+    git \
+        -C /tmp/nginx-otel \
+        fetch \
+        --depth 1 \
+        origin \
+        "refs/tags/${OTEL_REF}:refs/tags/${OTEL_REF}"; \
+    \
+    git \
+        -C /tmp/nginx-otel \
+        checkout \
+        --detach \
+        "${OTEL_REF}"; \
+    \
     cmake \
         -S /tmp/nginx-otel \
         -B /tmp/nginx-otel/build \
@@ -202,26 +229,18 @@ RUN set -eux; \
         --build /tmp/nginx-otel/build \
         --parallel "$(getconf _NPROCESSORS_ONLN)"; \
     \
-    # --------------------------------------------------------
-    # Build and install NGINX
-    # --------------------------------------------------------
     cd "/usr/src/nginx-${NGINX_VERSION}"; \
     \
     make -j"$(getconf _NPROCESSORS_ONLN)"; \
     make install; \
     \
-    # --------------------------------------------------------
-    # Install OpenTelemetry module
-    # --------------------------------------------------------
     mkdir -p /usr/lib/nginx/modules; \
     \
-    install -m755 \
+    install \
+        -m 755 \
         /tmp/nginx-otel/build/ngx_otel_module.so \
         /usr/lib/nginx/modules/ngx_otel_module.so; \
     \
-    # --------------------------------------------------------
-    # Prepare directories
-    # --------------------------------------------------------
     mkdir -p \
         /etc/nginx/conf.d \
         /var/log/nginx \
@@ -234,27 +253,20 @@ RUN set -eux; \
         /usr/share/nginx/html \
         /var/www/html; \
     \
-    # --------------------------------------------------------
-    # Install standard HTML files
-    # --------------------------------------------------------
-    install -m644 \
+    install \
+        -m 644 \
         "/usr/src/nginx-${NGINX_VERSION}/html/index.html" \
         /usr/share/nginx/html/index.html; \
     \
-    install -m644 \
+    install \
+        -m 644 \
         "/usr/src/nginx-${NGINX_VERSION}/html/50x.html" \
         /usr/share/nginx/html/50x.html; \
     \
-    # --------------------------------------------------------
-    # Make modules accessible from nginx.conf
-    # --------------------------------------------------------
     ln -sfn \
         /usr/lib/nginx/modules \
         /etc/nginx/modules; \
     \
-    # --------------------------------------------------------
-    # Forward logs to Docker
-    # --------------------------------------------------------
     ln -sf \
         /dev/stdout \
         /var/log/nginx/access.log; \
@@ -263,9 +275,6 @@ RUN set -eux; \
         /dev/stderr \
         /var/log/nginx/error.log; \
     \
-    # --------------------------------------------------------
-    # Strip production binaries
-    # --------------------------------------------------------
     strip /usr/sbin/nginx; \
     \
     find /usr/lib/nginx/modules \
@@ -273,19 +282,15 @@ RUN set -eux; \
         -name '*.so' \
         -exec strip {} +; \
     \
-    # --------------------------------------------------------
-    # Install envsubst
-    # --------------------------------------------------------
     apk add \
         --no-cache \
         --virtual .gettext \
         gettext; \
     \
-    cp /usr/bin/envsubst /tmp/envsubst; \
+    cp \
+        /usr/bin/envsubst \
+        /tmp/envsubst; \
     \
-    # --------------------------------------------------------
-    # Determine required runtime libraries
-    # --------------------------------------------------------
     runDeps="$( \
         scanelf \
             --needed \
@@ -301,40 +306,29 @@ RUN set -eux; \
     \
     echo "Runtime dependencies: ${runDeps}"; \
     \
-    # --------------------------------------------------------
-    # Install runtime dependencies
-    # --------------------------------------------------------
+    test -n "${runDeps}"; \
+    \
     apk add \
         --no-cache \
         --virtual .nginx-rundeps \
-        $runDeps \
+        ${runDeps} \
         apache2-utils \
         curl; \
     \
-    # --------------------------------------------------------
-    # Remove build dependencies
-    # --------------------------------------------------------
     apk del \
         .build-deps \
         .gettext; \
     \
-    # --------------------------------------------------------
-    # Restore envsubst after gettext removal
-    # --------------------------------------------------------
-    install -m755 \
+    install \
+        -m 755 \
         /tmp/envsubst \
         /usr/local/bin/envsubst; \
     \
-    # --------------------------------------------------------
-    # Cleanup
-    # --------------------------------------------------------
     rm -rf \
+        /root/.cache \
         /tmp/* \
         "/usr/src/nginx-${NGINX_VERSION}"; \
     \
-    # --------------------------------------------------------
-    # Permissions
-    # --------------------------------------------------------
     chown -R \
         nginx:nginx \
         /var/cache/nginx \
@@ -348,15 +342,21 @@ COPY conf/nginx.conf /etc/nginx/nginx.conf
 COPY conf/nginx.vh.default.conf /etc/nginx/conf.d/default.conf
 
 # ------------------------------------------------------------
-# Validate configuration and modules
+# Validate configuration, binary and modules
 # ------------------------------------------------------------
 
 RUN set -eux; \
     nginx -V; \
+    nginx -t; \
     test -x /usr/sbin/nginx; \
     test -s /usr/lib/nginx/modules/ngx_otel_module.so; \
     test -x /usr/local/bin/envsubst; \
-    nginx -t
+    scanelf \
+        --needed \
+        --nobanner \
+        /usr/sbin/nginx \
+        /usr/lib/nginx/modules/*.so \
+        /usr/local/bin/envsubst
 
 # ------------------------------------------------------------
 # Container configuration
