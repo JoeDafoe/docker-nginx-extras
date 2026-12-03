@@ -30,6 +30,10 @@ env:
 
 jobs:
 
+  # ============================================================
+  # Prüfen, ob ein neuer Build notwendig ist
+  # ============================================================
+
   prepare:
     name: Check upstream versions
     runs-on: ubuntu-latest
@@ -61,7 +65,7 @@ jobs:
           )"
 
           if [[ ! "${ALPINE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Invalid Alpine digest: ${ALPINE_DIGEST}" >&2
+            echo "ERROR: Invalid Alpine digest: ${ALPINE_DIGEST}" >&2
             exit 1
           fi
 
@@ -75,7 +79,7 @@ jobs:
           echo "=== NGINX ==="
 
           NGINX_VERSION="$(
-            curl -fsSL https://nginx.org/en/download.html \
+            curl -fsSL "https://nginx.org/en/download.html" \
               | grep -oE "nginx-${NGINX_SERIES}\.[0-9]+\.tar\.gz" \
               | sed -E 's/^nginx-//; s/\.tar\.gz$//' \
               | sort -V \
@@ -83,12 +87,12 @@ jobs:
           )"
 
           if [[ -z "${NGINX_VERSION}" ]]; then
-            echo "Unable to determine latest NGINX ${NGINX_SERIES}.x release." >&2
+            echo "ERROR: Unable to determine latest NGINX ${NGINX_SERIES}.x release." >&2
             exit 1
           fi
 
           if [[ ! "${NGINX_VERSION}" =~ ^1\.30\.[0-9]+$ ]]; then
-            echo "Unexpected NGINX version: ${NGINX_VERSION}" >&2
+            echo "ERROR: Unexpected NGINX version: ${NGINX_VERSION}" >&2
             exit 1
           fi
 
@@ -120,7 +124,7 @@ jobs:
 
           IMAGE="${IMAGE_NAME}:${RELEASE_TAG}"
 
-          echo "Checking Docker Hub:"
+          echo "Checking Docker Hub image:"
           echo "${IMAGE}"
 
           IMAGE_EXISTS=false
@@ -132,21 +136,28 @@ jobs:
           echo "Image exists: ${IMAGE_EXISTS}"
 
           if [[ "${GITHUB_EVENT_NAME}" != "schedule" ]]; then
+            echo
             echo "Push or manual execution detected."
             echo "Build forced."
             echo "build_required=true" >> "${GITHUB_OUTPUT}"
 
           elif [[ "${IMAGE_EXISTS}" == "true" ]]; then
+            echo
             echo "This Alpine / NGINX combination already exists."
             echo "No build required."
             echo "build_required=false" >> "${GITHUB_OUTPUT}"
 
           else
+            echo
             echo "New Alpine / NGINX combination detected."
             echo "Build required."
             echo "build_required=true" >> "${GITHUB_OUTPUT}"
           fi
 
+
+  # ============================================================
+  # AMD64-Testbuild
+  # ============================================================
 
   test:
     name: Build and test image
@@ -157,25 +168,7 @@ jobs:
     steps:
 
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Validate Dockerfile
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "=== Checking Dockerfile for HTML contamination ==="
-
-          if grep -nE '<a |</a>|href=|ChatInputEntity|%7B|%7D' ./Dockerfile; then
-            echo
-            echo "ERROR: Dockerfile contains HTML/link markup."
-            exit 1
-          fi
-
-          echo "Dockerfile validation successful."
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: actions/checkout@v7
 
       - name: Validate Dockerfile
         shell: bash
@@ -190,7 +183,7 @@ jobs:
           grep -nE 'https?://' ./Dockerfile || true
 
           echo
-          echo "=== Checking Dockerfile contamination ==="
+          echo "=== Checking Dockerfile for corrupted link markup ==="
 
           if grep -nE 'context:other|\?url=|ChatInputEntity|href=|%7B|%7D' ./Dockerfile; then
             echo
@@ -201,6 +194,8 @@ jobs:
           echo
           echo "Dockerfile validation successful."
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Build test image
         uses: docker/build-push-action@v7
@@ -211,6 +206,7 @@ jobs:
           push: false
           pull: true
           no-cache: true
+          platforms: linux/amd64
 
           build-args: |
             NGINX_VERSION=${{ needs.prepare.outputs.nginx_version }}
@@ -245,6 +241,8 @@ jobs:
             nginx-extras-test:local \
             sh -c 'test -x /usr/sbin/nginx'
 
+          echo "NGINX binary OK."
+
       - name: Test OpenTelemetry module
         shell: bash
         run: |
@@ -254,6 +252,8 @@ jobs:
             nginx-extras-test:local \
             sh -c 'test -s /usr/lib/nginx/modules/ngx_otel_module.so'
 
+          echo "OpenTelemetry module OK."
+
       - name: Test envsubst
         shell: bash
         run: |
@@ -262,6 +262,8 @@ jobs:
           docker run --rm \
             nginx-extras-test:local \
             sh -c 'test -x /usr/local/bin/envsubst'
+
+          echo "envsubst OK."
 
       - name: Start NGINX container
         shell: bash
@@ -274,8 +276,12 @@ jobs:
 
           sleep 5
 
-          docker ps
+          echo
+          echo "=== Running container ==="
+          docker ps --filter name=nginx-extras-test
 
+          echo
+          echo "=== Container log ==="
           docker logs nginx-extras-test
 
       - name: Verify NGINX is running
@@ -283,12 +289,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker exec nginx-extras-test \
+          docker exec \
+            nginx-extras-test \
             sh -c 'test -f /var/run/nginx.pid'
 
-          docker exec nginx-extras-test \
+          docker exec \
+            nginx-extras-test \
             nginx -t
 
+          echo
           echo "NGINX container test successful."
 
       - name: Remove test container
@@ -297,6 +306,10 @@ jobs:
         run: |
           docker rm -f nginx-extras-test >/dev/null 2>&1 || true
 
+
+  # ============================================================
+  # Multi-architecture Image veröffentlichen
+  # ============================================================
 
   publish:
     name: Publish multi-architecture image
@@ -311,7 +324,7 @@ jobs:
     steps:
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -337,6 +350,10 @@ jobs:
           echo
           echo "Release tag:"
           echo "${{ needs.prepare.outputs.release_tag }}"
+          echo
+          echo "Architectures:"
+          echo "linux/amd64"
+          echo "linux/arm64"
           echo "========================================"
 
       - name: Build and push multi-architecture image
@@ -382,8 +399,10 @@ jobs:
 
           IMAGE="${DOCKERHUB_USERNAME}/docker-nginx-extras:${RELEASE_TAG}"
 
-          echo "Verifying:"
+          echo "========================================"
+          echo "Verifying published image:"
           echo "${IMAGE}"
+          echo "========================================"
 
           docker buildx imagetools inspect "${IMAGE}"
 
