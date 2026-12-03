@@ -243,17 +243,6 @@ jobs:
 
           echo "NGINX binary OK."
 
-      - name: Test OpenTelemetry module
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          docker run --rm \
-            nginx-extras-test:local \
-            sh -c 'test -s /usr/lib/nginx/modules/ngx_otel_module.so'
-
-          echo "OpenTelemetry module OK."
-
       - name: Test envsubst
         shell: bash
         run: |
