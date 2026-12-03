@@ -14,7 +14,6 @@ ARG NGINX_VERSION=1.30.8
 ARG MORE_SET_HEADER_VERSION=0.41
 ARG FANCYINDEX=0.6.0
 ARG SUBS_FILTER_COMMIT=e12e965ac1837ca709709f9a26f572a54d83430e
-ARG OTEL_REF=v0.1.2
 
 # Hosts are kept separate to prevent copied rich-link markup
 ARG NGINX_HOST=nginx.org
@@ -35,7 +34,6 @@ RUN set -eux; \
         alpine-sdk \
         bash \
         c-ares-dev \
-        cmake \
         curl \
         gd-dev \
         geoip-dev \
@@ -217,38 +215,6 @@ RUN set -eux; \
     test -f "/usr/src/nginx-${NGINX_VERSION}/objs/Makefile"
 
 # ------------------------------------------------------------
-# Download OpenTelemetry module source
-# ------------------------------------------------------------
-
-RUN set -eux; \
-    git clone \
-        --depth 1 \
-        --branch "${OTEL_REF}" \
-        "https://${GITHUB_HOST}/nginx/nginx-otel.git" \
-        /tmp/nginx-otel; \
-    git \
-        -C /tmp/nginx-otel \
-        rev-parse HEAD; \
-    test -f /tmp/nginx-otel/CMakeLists.txt
-
-# ------------------------------------------------------------
-# Build OpenTelemetry module
-# ------------------------------------------------------------
-
-RUN set -eux; \
-    cmake \
-        -S /tmp/nginx-otel \
-        -B /tmp/nginx-otel/build \
-        -DNGX_OTEL_NGINX_BUILD_DIR="/usr/src/nginx-${NGINX_VERSION}/objs" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS="-D_LARGEFILE64_SOURCE" \
-        -DCMAKE_CXX_FLAGS="-D_LARGEFILE64_SOURCE"; \
-    cmake \
-        --build /tmp/nginx-otel/build \
-        --parallel "$(getconf _NPROCESSORS_ONLN)"; \
-    test -s /tmp/nginx-otel/build/ngx_otel_module.so
-
-# ------------------------------------------------------------
 # Build and install NGINX
 # ------------------------------------------------------------
 
@@ -342,7 +308,6 @@ RUN set -eux; \
 
 RUN set -eux; \
     test -x /usr/sbin/nginx; \
-    test -s /usr/lib/nginx/modules/ngx_otel_module.so; \
     test -x /usr/local/bin/envsubst; \
     test -s /build-output/runtime-packages.txt; \
     /usr/sbin/nginx -V
