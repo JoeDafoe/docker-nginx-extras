@@ -397,14 +397,37 @@ COPY conf/nginx.conf /etc/nginx/nginx.conf
 COPY conf/nginx.vh.default.conf /etc/nginx/conf.d/default.conf
 
 # ------------------------------------------------------------
-# Final validation
+# Validate NGINX binary
 # ------------------------------------------------------------
 
 RUN set -eux; \
-    nginx -V; \
-    nginx -t; \
     test -x /usr/sbin/nginx; \
-    test -x /usr/local/bin/envsubst
+    nginx -V
+
+# ------------------------------------------------------------
+# Validate envsubst
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    test -x /usr/local/bin/envsubst; \
+    envsubst --version || true
+
+# ------------------------------------------------------------
+# Show available dynamic modules
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    echo "=== /usr/lib/nginx/modules ==="; \
+    find /usr/lib/nginx/modules -maxdepth 1 -type f -print || true; \
+    echo "=== /etc/nginx/modules ==="; \
+    ls -la /etc/nginx/modules || true
+
+# ------------------------------------------------------------
+# Validate NGINX configuration
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    nginx -T
 
 EXPOSE 80 443
 
