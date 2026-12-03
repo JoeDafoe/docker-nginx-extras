@@ -1,36 +1,169 @@
-name: Build and Push
+name: Build and Publish NGINX
 
 on:
   workflow_dispatch:
+
+  schedule:
+    # Alle 6 Stunden, nicht zur vollen Stunde
+    - cron: "23 */6 * * *"
+
   push:
     branches:
-      - main
+      - master
+    paths:
+      - "Dockerfile"
+      - "conf/**"
+      - "bin/**"
+      - ".github/workflows/docker-publish.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-nginx-extras-publish
+  cancel-in-progress: false
+
+env:
+  ALPINE_IMAGE: alpine:3.24
+  NGINX_SERIES: "1.30"
+  IMAGE_NAME: joedafoe/docker-nginx-extras
 
 jobs:
-  build:
-    name: Build and push Docker image
+
+  prepare:
+    name: Check upstream versions
+    runs-on: ubuntu-latest
+
+    outputs:
+      build_required: ${{ steps.check.outputs.build_required }}
+      alpine_digest: ${{ steps.versions.outputs.alpine_digest }}
+      alpine_short: ${{ steps.versions.outputs.alpine_short }}
+      nginx_version: ${{ steps.versions.outputs.nginx_version }}
+      release_tag: ${{ steps.versions.outputs.release_tag }}
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Alpine digest and NGINX version
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "=== Alpine ==="
+
+          ALPINE_DIGEST="$(
+            docker buildx imagetools inspect "${ALPINE_IMAGE}" \
+              --format '{{json .Manifest.Digest}}' \
+              | tr -d '"'
+          )"
+
+          if [[ ! "${ALPINE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid Alpine digest: ${ALPINE_DIGEST}" >&2
+            exit 1
+          fi
+
+          ALPINE_HASH="$(echo "${ALPINE_DIGEST}" | sed 's/^sha256://')"
+          ALPINE_SHORT="$(echo "${ALPINE_HASH}" | cut -c1-12)"
+
+          echo "Alpine digest: ${ALPINE_DIGEST}"
+          echo "Alpine short digest: ${ALPINE_SHORT}"
+
+          echo
+          echo "=== NGINX ==="
+
+          NGINX_VERSION="$(
+            curl -fsSL https://nginx.org/en/download.html \
+              | grep -oE "nginx-${NGINX_SERIES}\.[0-9]+\.tar\.gz" \
+              | sed -E 's/^nginx-//; s/\.tar\.gz$//' \
+              | sort -V \
+              | tail -n 1
+          )"
+
+          if [[ -z "${NGINX_VERSION}" ]]; then
+            echo "Unable to determine latest NGINX ${NGINX_SERIES}.x release." >&2
+            exit 1
+          fi
+
+          if [[ ! "${NGINX_VERSION}" =~ ^1\.30\.[0-9]+$ ]]; then
+            echo "Unexpected NGINX version: ${NGINX_VERSION}" >&2
+            exit 1
+          fi
+
+          echo "Latest NGINX ${NGINX_SERIES}.x: ${NGINX_VERSION}"
+
+          RELEASE_TAG="nginx-${NGINX_VERSION}-alpine-${ALPINE_SHORT}"
+
+          echo
+          echo "Release tag: ${RELEASE_TAG}"
+
+          echo "alpine_digest=${ALPINE_DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "alpine_short=${ALPINE_SHORT}" >> "${GITHUB_OUTPUT}"
+          echo "nginx_version=${NGINX_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Check whether build already exists
+        id: check
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.versions.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          IMAGE="${IMAGE_NAME}:${RELEASE_TAG}"
+
+          echo "Checking Docker Hub:"
+          echo "${IMAGE}"
+
+          IMAGE_EXISTS=false
+
+          if docker buildx imagetools inspect "${IMAGE}" >/dev/null 2>&1; then
+            IMAGE_EXISTS=true
+          fi
+
+          echo "Image exists: ${IMAGE_EXISTS}"
+
+          if [[ "${GITHUB_EVENT_NAME}" != "schedule" ]]; then
+            echo "Push or manual execution detected."
+            echo "Build forced."
+            echo "build_required=true" >> "${GITHUB_OUTPUT}"
+
+          elif [[ "${IMAGE_EXISTS}" == "true" ]]; then
+            echo "This Alpine / NGINX combination already exists."
+            echo "No build required."
+            echo "build_required=false" >> "${GITHUB_OUTPUT}"
+
+          else
+            echo "New Alpine / NGINX combination detected."
+            echo "Build required."
+            echo "build_required=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+
+  test:
+    name: Build and test image
+    needs: prepare
+    if: needs.prepare.outputs.build_required == 'true'
     runs-on: ubuntu-latest
 
     steps:
+
       - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Show build information
-        run: |
-          echo "=== Git commit ==="
-          git rev-parse HEAD
-
-          echo "=== Working directory ==="
-          pwd
-
-          echo "=== Repository files ==="
-          ls -la
-
-          echo "=== Dockerfiles ==="
-          find . -maxdepth 3 -type f -name 'Dockerfile*' -print
+        uses: actions/checkout@v4
 
       - name: Validate Dockerfile
+        shell: bash
         run: |
+          set -euo pipefail
+
           echo "=== Checking Dockerfile for HTML contamination ==="
 
           if grep -nE '<a |</a>|href=|ChatInputEntity|%7B|%7D' ./Dockerfile; then
@@ -39,10 +172,127 @@ jobs:
             exit 1
           fi
 
-          echo "No HTML contamination found."
-          echo
-          echo "=== URLs used by Dockerfile ==="
-          grep -nE 'https?://' ./Dockerfile || true
+          echo "Dockerfile validation successful."
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          pull: true
+          no-cache: true
+
+          build-args: |
+            NGINX_VERSION=${{ needs.prepare.outputs.nginx_version }}
+
+          tags: |
+            nginx-extras-test:local
+
+      - name: Test NGINX version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-extras-test:local \
+            nginx -V
+
+      - name: Test NGINX configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-extras-test:local \
+            nginx -t
+
+      - name: Test NGINX binary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-extras-test:local \
+            sh -c 'test -x /usr/sbin/nginx'
+
+      - name: Test OpenTelemetry module
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-extras-test:local \
+            sh -c 'test -s /usr/lib/nginx/modules/ngx_otel_module.so'
+
+      - name: Test envsubst
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-extras-test:local \
+            sh -c 'test -x /usr/local/bin/envsubst'
+
+      - name: Start NGINX container
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run -d \
+            --name nginx-extras-test \
+            nginx-extras-test:local
+
+          sleep 5
+
+          docker ps
+
+          docker logs nginx-extras-test
+
+      - name: Verify NGINX is running
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker exec nginx-extras-test \
+            sh -c 'test -f /var/run/nginx.pid'
+
+          docker exec nginx-extras-test \
+            nginx -t
+
+          echo "NGINX container test successful."
+
+      - name: Remove test container
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f nginx-extras-test >/dev/null 2>&1 || true
+
+
+  publish:
+    name: Publish multi-architecture image
+    needs:
+      - prepare
+      - test
+
+    if: needs.prepare.outputs.build_required == 'true'
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to Docker Hub
         uses: docker/login-action@v4
@@ -50,16 +300,67 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build Docker image
+      - name: Show publish information
+        shell: bash
         run: |
-          docker build \
-            --no-cache \
-            --progress=plain \
-            --file ./Dockerfile \
-            --tag "${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:latest" \
-            .
+          echo "========================================"
+          echo "NGINX version:"
+          echo "${{ needs.prepare.outputs.nginx_version }}"
+          echo
+          echo "Alpine digest:"
+          echo "${{ needs.prepare.outputs.alpine_digest }}"
+          echo
+          echo "Release tag:"
+          echo "${{ needs.prepare.outputs.release_tag }}"
+          echo "========================================"
 
-      - name: Push Docker image
+      - name: Build and push multi-architecture image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+
+          platforms: linux/amd64,linux/arm64
+
+          push: true
+          pull: true
+
+          build-args: |
+            NGINX_VERSION=${{ needs.prepare.outputs.nginx_version }}
+
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:stable
+            ${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:${{ needs.prepare.outputs.nginx_version }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:${{ needs.prepare.outputs.release_tag }}
+
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.nginx_version }}
+            org.opencontainers.image.base.name=alpine:3.24
+            org.opencontainers.image.base.digest=${{ needs.prepare.outputs.alpine_digest }}
+
+          cache-from: type=gha,scope=nginx-extras
+          cache-to: type=gha,mode=max,scope=nginx-extras
+
+          provenance: mode=max
+          sbom: true
+
+      - name: Verify published image
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          docker push \
-            "${{ secrets.DOCKERHUB_USERNAME }}/docker-nginx-extras:latest"
+          set -euo pipefail
+
+          IMAGE="${DOCKERHUB_USERNAME}/docker-nginx-extras:${RELEASE_TAG}"
+
+          echo "Verifying:"
+          echo "${IMAGE}"
+
+          docker buildx imagetools inspect "${IMAGE}"
+
+          echo
+          echo "Image successfully published."
