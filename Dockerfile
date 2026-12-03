@@ -15,7 +15,7 @@ ARG MORE_SET_HEADER_VERSION=0.41
 ARG FANCYINDEX=0.6.0
 ARG SUBS_FILTER_COMMIT=e12e965ac1837ca709709f9a26f572a54d83430e
 
-# Hosts are kept separate to prevent copied rich-link markup
+# Hosts kept separate to avoid copied rich-link markup.
 ARG NGINX_HOST=nginx.org
 ARG GITHUB_HOST=github.com
 
@@ -39,6 +39,7 @@ RUN set -eux; \
         geoip-dev \
         git \
         gnupg \
+        gettext \
         libxslt-dev \
         linux-headers \
         musl-dev \
@@ -222,16 +223,10 @@ RUN set -eux; \
     cd "/usr/src/nginx-${NGINX_VERSION}"; \
     make -j"$(getconf _NPROCESSORS_ONLN)"; \
     make install; \
-    test -x /usr/sbin/nginx; \
-    mkdir -p /usr/lib/nginx/modules; \
-    install \
-        -m 755 \
-        /tmp/nginx-otel/build/ngx_otel_module.so \
-        /usr/lib/nginx/modules/ngx_otel_module.so; \
-    test -s /usr/lib/nginx/modules/ngx_otel_module.so
+    test -x /usr/sbin/nginx
 
 # ------------------------------------------------------------
-# Prepare filesystem
+# Prepare filesystem and envsubst
 # ------------------------------------------------------------
 
 RUN set -eux; \
@@ -268,10 +263,6 @@ RUN set -eux; \
         -type f \
         -name '*.so' \
         -exec strip {} +; \
-    apk add \
-        --no-cache \
-        --virtual .gettext \
-        gettext; \
     install \
         -m 755 \
         /usr/bin/envsubst \
@@ -283,13 +274,15 @@ RUN set -eux; \
 # ------------------------------------------------------------
 
 RUN set -eux; \
+    binaries="/usr/sbin/nginx /usr/local/bin/envsubst"; \
+    if find /usr/lib/nginx/modules -type f -name '*.so' -print -quit | grep -q .; then \
+        binaries="${binaries} $(find /usr/lib/nginx/modules -type f -name '*.so' -print)"; \
+    fi; \
     run_deps="$( \
         scanelf \
             --needed \
             --nobanner \
-            /usr/sbin/nginx \
-            /usr/lib/nginx/modules/*.so \
-            /usr/local/bin/envsubst \
+            ${binaries} \
         | awk '{ gsub(/,/, "\nso:", $2); print "so:" $2 }' \
         | sort -u \
         | xargs -r apk info --installed \
@@ -330,7 +323,7 @@ ENV PATH="/usr/local/bin:${PATH}"
 WORKDIR /var/www/html
 
 # ------------------------------------------------------------
-# Copy dependency list first
+# Copy dependency list
 # ------------------------------------------------------------
 
 COPY --from=builder \
@@ -359,7 +352,7 @@ RUN set -eux; \
         nginx
 
 # ------------------------------------------------------------
-# Copy NGINX and generated files from builder
+# Copy NGINX from builder
 # ------------------------------------------------------------
 
 COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
@@ -411,14 +404,7 @@ RUN set -eux; \
     nginx -V; \
     nginx -t; \
     test -x /usr/sbin/nginx; \
-    test -s /usr/lib/nginx/modules/ngx_otel_module.so; \
-    test -x /usr/local/bin/envsubst; \
-    scanelf \
-        --needed \
-        --nobanner \
-        /usr/sbin/nginx \
-        /usr/lib/nginx/modules/*.so \
-        /usr/local/bin/envsubst
+    test -x /usr/local/bin/envsubst
 
 EXPOSE 80 443
 
