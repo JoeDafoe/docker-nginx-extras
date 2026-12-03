@@ -177,6 +177,31 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      - name: Validate Dockerfile
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "=== Git commit ==="
+          git rev-parse HEAD
+
+          echo
+          echo "=== URLs found in Dockerfile ==="
+          grep -nE 'https?://' ./Dockerfile || true
+
+          echo
+          echo "=== Checking Dockerfile contamination ==="
+
+          if grep -nE 'context:other|\?url=|ChatInputEntity|href=|%7B|%7D' ./Dockerfile; then
+            echo
+            echo "ERROR: Dockerfile contains corrupted URL/link markup."
+            exit 1
+          fi
+
+          echo
+          echo "Dockerfile validation successful."
+
+
       - name: Build test image
         uses: docker/build-push-action@v7
         with:
