@@ -1,9 +1,5 @@
 # syntax=docker/dockerfile:1
 
-# ============================================================
-# Builder
-# ============================================================
-
 FROM alpine:3.24 AS builder
 
 ARG NGINX_VERSION=1.30.8
@@ -27,6 +23,7 @@ RUN set -eux; \
         --virtual .build-deps \
         alpine-sdk \
         curl \
+        geoip-dev \
         git \
         gnupg \
         gettext \
@@ -36,7 +33,9 @@ RUN set -eux; \
         pcre2-dev \
         pkgconf \
         zlib-dev; \
-    mkdir -p /usr/src /build-output
+    mkdir -p \
+        /usr/src \
+        /build-output
 
 # ------------------------------------------------------------
 # Download and verify NGINX
@@ -79,7 +78,9 @@ RUN set -eux; \
     )"; \
     \
     echo "NGINX signing fingerprint: ${fingerprint}"; \
-    test "${fingerprint}" = "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
+    \
+    test "${fingerprint}" = \
+        "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
     \
     gpg \
         --batch \
@@ -98,7 +99,9 @@ RUN set -eux; \
     \
     rm -rf \
         "${GNUPGHOME}" \
-        /tmp/nginx-signing.key
+        /tmp/nginx-signing.key; \
+    \
+    test -d "/usr/src/nginx-${NGINX_VERSION}"
 
 # ------------------------------------------------------------
 # headers-more
@@ -172,6 +175,7 @@ RUN set -eux; \
         --with-http_stub_status_module \
         --with-http_auth_request_module \
         --with-http_slice_module \
+        --with-http_geoip_module=dynamic \
         --with-stream \
         --with-stream_ssl_module \
         --with-stream_ssl_preread_module \
@@ -183,7 +187,7 @@ RUN set -eux; \
         "/usr/src/nginx-${NGINX_VERSION}/objs/Makefile"
 
 # ------------------------------------------------------------
-# Build NGINX
+# Build and install NGINX
 # ------------------------------------------------------------
 
 RUN set -eux; \
@@ -192,7 +196,10 @@ RUN set -eux; \
     make -j"$(getconf _NPROCESSORS_ONLN)"; \
     make install; \
     \
-    test -x /usr/sbin/nginx
+    test -x /usr/sbin/nginx; \
+    \
+    test -s \
+        /usr/lib/nginx/modules/ngx_http_geoip_module.so
 
 # ------------------------------------------------------------
 # Prepare filesystem
@@ -223,6 +230,10 @@ RUN set -eux; \
         "/usr/src/nginx-${NGINX_VERSION}/conf/mime.types" \
         /etc/nginx/mime.types; \
     \
+    ln -sfn \
+        /usr/lib/nginx/modules \
+        /etc/nginx/modules; \
+    \
     ln -sf \
         /dev/stdout \
         /var/log/nginx/access.log; \
@@ -233,6 +244,11 @@ RUN set -eux; \
     \
     strip /usr/sbin/nginx; \
     \
+    find /usr/lib/nginx/modules \
+        -type f \
+        -name '*.so' \
+        -exec strip {} +; \
+    \
     install \
         -m 755 \
         /usr/bin/envsubst \
@@ -240,6 +256,7 @@ RUN set -eux; \
 
 # ------------------------------------------------------------
 # Determine runtime dependencies
+# Includes dynamic GeoIP module dependencies
 # ------------------------------------------------------------
 
 RUN set -eux; \
@@ -248,6 +265,7 @@ RUN set -eux; \
             --needed \
             --nobanner \
             /usr/sbin/nginx \
+            /usr/lib/nginx/modules/*.so \
             /usr/local/bin/envsubst \
         | awk '{ gsub(/,/, "\nso:", $2); print "so:" $2 }' \
         | sort -u \
@@ -265,14 +283,14 @@ RUN set -eux; \
     cat /build-output/runtime-packages.txt
 
 # ------------------------------------------------------------
-# Builder validation
+# Validate builder
 # ------------------------------------------------------------
 
 RUN set -eux; \
     test -x /usr/sbin/nginx; \
     test -x /usr/local/bin/envsubst; \
     test -s /etc/nginx/mime.types; \
-    test -s /build-output/runtime-packages.txt; \
+    test -s /usr/lib/nginx/modules/ngx_http_geoip_module.so; \
     nginx -V
 
 
@@ -285,7 +303,7 @@ FROM alpine:3.24 AS runtime
 ARG NGINX_VERSION=1.30.8
 
 LABEL org.opencontainers.image.title="docker-nginx-extras"
-LABEL org.opencontainers.image.description="NGINX reverse proxy with Exchange-compatible extras"
+LABEL org.opencontainers.image.description="NGINX reverse proxy with Exchange and GeoIP extras"
 LABEL org.opencontainers.image.version="${NGINX_VERSION}"
 
 ENV PATH="/usr/local/bin:${PATH}"
@@ -323,6 +341,7 @@ RUN set -eux; \
 # ------------------------------------------------------------
 
 COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
+COPY --from=builder /usr/lib/nginx /usr/lib/nginx
 COPY --from=builder /usr/local/bin/envsubst /usr/local/bin/envsubst
 COPY --from=builder /usr/share/nginx /usr/share/nginx
 COPY --from=builder /etc/nginx/mime.types /etc/nginx/mime.types
@@ -339,6 +358,10 @@ RUN set -eux; \
         /var/cache/nginx/proxy_temp \
         /var/run \
         /var/www/html; \
+    \
+    ln -sfn \
+        /usr/lib/nginx/modules \
+        /etc/nginx/modules; \
     \
     ln -sf \
         /dev/stdout \
@@ -361,7 +384,7 @@ COPY conf/nginx.conf /etc/nginx/nginx.conf
 COPY conf/nginx.vh.default.conf /etc/nginx/conf.d/default.conf
 
 # ------------------------------------------------------------
-# Validation
+# Final validation
 # ------------------------------------------------------------
 
 RUN set -eux; \
@@ -370,6 +393,7 @@ RUN set -eux; \
     test -s /etc/nginx/mime.types; \
     test -s /etc/nginx/nginx.conf; \
     test -s /etc/nginx/conf.d/default.conf; \
+    test -s /usr/lib/nginx/modules/ngx_http_geoip_module.so; \
     nginx -V; \
     nginx -T
 
