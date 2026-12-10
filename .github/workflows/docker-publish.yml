@@ -194,6 +194,28 @@ jobs:
           echo
           echo "Dockerfile validation successful."
 
+
+#Validate Dockerfile URLs
+
+
+
+      - name: Validate Dockerfile URLs
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking Dockerfile for malformed URLs..."
+
+          if grep -nE 'context:other|\?url=|ChatInputEntity' Dockerfile; then
+            echo "ERROR: Corrupted URL detected!"
+            exit 1
+          fi
+
+          echo "Dockerfile URLs OK."
+
+#Validate Dockerfile URLs
+     
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
