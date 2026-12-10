@@ -44,37 +44,41 @@ RUN set -eux; \
 RUN set -eux; \
     echo "=== Downloading NGINX ${NGINX_VERSION} ==="; \
     curl -fSL --retry 3 \
-      --output "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
+      -o "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
       "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz"; \
     \
     echo "=== Downloading NGINX signature ==="; \
     curl -fSL --retry 3 \
-      --output "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
+      -o "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
       "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz.asc"; \
-    \
-    echo "=== Downloading NGINX signing key ==="; \
-    curl -fSL --retry 3 \
-      --output /tmp/nginx-signing.key \
-      "https://${NGINX_HOST}/keys/pluknet.key"; \
     \
     echo "=== Initializing GPG ==="; \
     export GNUPGHOME="$(mktemp -d)"; \
     chmod 700 "${GNUPGHOME}"; \
     \
-    echo "=== Checking GPG fingerprint ==="; \
-    fingerprint="$( \
-      gpg --batch --with-colons \
-        --show-keys /tmp/nginx-signing.key \
-      | awk -F: '$1 == "fpr" {print $10; exit}' \
-    )"; \
+    echo "=== Downloading trusted NGINX signing keys ==="; \
+    for key in pluknet arut; do \
+      curl -fSL --retry 3 \
+        -o "/tmp/${key}.key" \
+        "https://${NGINX_HOST}/keys/${key}.key"; \
+    done; \
     \
-    echo "Detected fingerprint: ${fingerprint}"; \
-    \
-    test "${fingerprint}" = \
-      "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
-    \
-    echo "=== Importing signing key ==="; \
-    gpg --batch --import /tmp/nginx-signing.key; \
+    echo "=== Verifying trusted key fingerprints ==="; \
+    for entry in \
+      "pluknet:D6786CE303D9A9022998DC6CC8464D549AF75C0A" \
+      "arut:43387825DDB1BB97EC36BA5D007C8D7C15D87369"; \
+    do \
+      key="${entry%%:*}"; \
+      expected="${entry#*:}"; \
+      actual="$( \
+        gpg --batch --with-colons \
+          --show-keys "/tmp/${key}.key" \
+        | awk -F: '$1 == "fpr" {print $10; exit}' \
+      )"; \
+      echo "${key}: ${actual}"; \
+      test "${actual}" = "${expected}"; \
+      gpg --batch --import "/tmp/${key}.key"; \
+    done; \
     \
     echo "=== Verifying NGINX signature ==="; \
     gpg --batch --verify \
@@ -88,11 +92,10 @@ RUN set -eux; \
     echo "=== Cleaning up ==="; \
     rm -rf \
       "${GNUPGHOME}" \
-      /tmp/nginx-signing.key; \
+      /tmp/pluknet.key \
+      /tmp/arut.key; \
     \
-    echo "=== Validating source directory ==="; \
     test -d "/usr/src/nginx-${NGINX_VERSION}"; \
-    \
     echo "=== NGINX source verification successful ==="
 
 # ------------------------------------------------------------
