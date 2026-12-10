@@ -42,66 +42,58 @@ RUN set -eux; \
 # ------------------------------------------------------------
 
 RUN set -eux; \
-    curl \
-        --fail \
-        --show-error \
-        --location \
-        --retry 3 \
-        --output "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
-        "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz"; \
+    echo "=== Downloading NGINX ${NGINX_VERSION} ==="; \
+    curl -fSL --retry 3 \
+      --output "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
+      "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz"; \
     \
-    curl \
-        --fail \
-        --show-error \
-        --location \
-        --retry 3 \
-        --output "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
-        "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz.asc"; \
+    echo "=== Downloading NGINX signature ==="; \
+    curl -fSL --retry 3 \
+      --output "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
+      "https://${NGINX_HOST}/download/nginx-${NGINX_VERSION}.tar.gz.asc"; \
     \
-    curl \
-        --fail \
-        --show-error \
-        --location \
-        --retry 3 \
-        --output /tmp/nginx-signing.key \
-        "https://${NGINX_HOST}/keys/pluknet.key"; \
+    echo "=== Downloading NGINX signing key ==="; \
+    curl -fSL --retry 3 \
+      --output /tmp/nginx-signing.key \
+      "https://${NGINX_HOST}/keys/pluknet.key"; \
     \
+    echo "=== Initializing GPG ==="; \
     export GNUPGHOME="$(mktemp -d)"; \
+    chmod 700 "${GNUPGHOME}"; \
     \
+    echo "=== Checking GPG fingerprint ==="; \
     fingerprint="$( \
-        gpg \
-            --batch \
-            --with-colons \
-            --show-keys \
-            /tmp/nginx-signing.key \
-        | awk -F: '$1 == "fpr" {print $10; exit}' \
+      gpg --batch --with-colons \
+        --show-keys /tmp/nginx-signing.key \
+      | awk -F: '$1 == "fpr" {print $10; exit}' \
     )"; \
     \
-    echo "NGINX signing fingerprint: ${fingerprint}"; \
+    echo "Detected fingerprint: ${fingerprint}"; \
     \
     test "${fingerprint}" = \
-        "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
+      "D6786CE303D9A9022998DC6CC8464D549AF75C0A"; \
     \
-    gpg \
-        --batch \
-        --import \
-        /tmp/nginx-signing.key; \
+    echo "=== Importing signing key ==="; \
+    gpg --batch --import /tmp/nginx-signing.key; \
     \
-    gpg \
-        --batch \
-        --verify \
-        "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
-        "/tmp/nginx-${NGINX_VERSION}.tar.gz"; \
+    echo "=== Verifying NGINX signature ==="; \
+    gpg --batch --verify \
+      "/tmp/nginx-${NGINX_VERSION}.tar.gz.asc" \
+      "/tmp/nginx-${NGINX_VERSION}.tar.gz"; \
     \
-    tar \
-        -xzf "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
-        -C /usr/src; \
+    echo "=== Extracting NGINX ==="; \
+    tar -xzf "/tmp/nginx-${NGINX_VERSION}.tar.gz" \
+      -C /usr/src; \
     \
+    echo "=== Cleaning up ==="; \
     rm -rf \
-        "${GNUPGHOME}" \
-        /tmp/nginx-signing.key; \
+      "${GNUPGHOME}" \
+      /tmp/nginx-signing.key; \
     \
-    test -d "/usr/src/nginx-${NGINX_VERSION}"
+    echo "=== Validating source directory ==="; \
+    test -d "/usr/src/nginx-${NGINX_VERSION}"; \
+    \
+    echo "=== NGINX source verification successful ==="
 
 # ------------------------------------------------------------
 # headers-more
