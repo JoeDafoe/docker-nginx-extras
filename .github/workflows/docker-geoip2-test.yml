@@ -40,3 +40,22 @@ jobs:
             nginx -V
             nginx -t
           '
+
+
+      - name: Test GeoIP2 module loading
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            nginx-geoip2-test:local \
+            sh -c '
+              set -eu
+
+              echo "=== Testing GeoIP2 module ==="
+
+              nginx -t \
+                -g "load_module modules/ngx_http_geoip2_module.so;"
+
+              echo "GeoIP2 module loaded successfully."
+            '
