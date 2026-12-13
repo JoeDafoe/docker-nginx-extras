@@ -4,6 +4,7 @@ FROM alpine:3.24 AS builder
 
 ARG NGINX_VERSION=1.30.8
 ARG MORE_SET_HEADER_VERSION=0.41
+ARG GEOIP2_VERSION=3.4
 ARG SUBS_FILTER_COMMIT=e12e965ac1837ca709709f9a26f572a54d83430e
 
 ARG NGINX_HOST=nginx.org
@@ -24,6 +25,7 @@ RUN set -eux; \
         alpine-sdk \
         curl \
         geoip-dev \
+        libmaxminddb-dev \
         git \
         gnupg \
         gettext \
@@ -137,6 +139,25 @@ RUN set -eux; \
         /tmp/ngx_http_substitutions_filter_module/config
 
 # ------------------------------------------------------------
+# GeoIP2 module
+# ------------------------------------------------------------
+
+RUN set -eux; \
+    curl \
+      --fail \
+      --show-error \
+      --location \
+      --retry 3 \
+      --output /tmp/geoip2.tar.gz \
+      "https://github.com/leev/ngx_http_geoip2_module/archive/refs/tags/${GEOIP2_VERSION}.tar.gz"; \
+    \
+    tar -xzf /tmp/geoip2.tar.gz -C /tmp; \
+    \
+    test -f \
+      "/tmp/ngx_http_geoip2_module-${GEOIP2_VERSION}/config"
+
+
+# ------------------------------------------------------------
 # Configure NGINX
 # ------------------------------------------------------------
 
@@ -171,6 +192,7 @@ RUN set -eux; \
         --with-http_auth_request_module \
         --with-http_slice_module \
         --with-http_geoip_module=dynamic \
+        --add-dynamic-module="/tmp/ngx_http_geoip2_module-${GEOIP2_VERSION}" \
         --with-stream \
         --with-stream_ssl_module \
         --with-stream_ssl_preread_module \
@@ -194,7 +216,10 @@ RUN set -eux; \
     test -x /usr/sbin/nginx; \
     \
     test -s \
-        /usr/lib/nginx/modules/ngx_http_geoip_module.so
+        /usr/lib/nginx/modules/ngx_http_geoip_module.so; \
+    test -s \
+        /usr/lib/nginx/modules/ngx_http_geoip2_module.so
+
 
 # ------------------------------------------------------------
 # Prepare filesystem
