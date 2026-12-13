@@ -1,6 +1,9 @@
 name: Test NGINX GeoIP2
 
 on:
+  push:
+    branches:
+      - feature/geoip2
   workflow_dispatch:
 
 permissions:
