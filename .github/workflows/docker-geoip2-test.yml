@@ -59,3 +59,44 @@ jobs:
 
               echo "GeoIP2 module loaded successfully."
             '
+
+
+
+  arm64-test:
+    name: Build and test ARM64
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ARM64 test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          platforms: linux/arm64
+          tags: nginx-geoip2-arm64-test:local
+
+      - name: Verify ARM64 modules
+        run: |
+          docker run --rm \
+            --platform linux/arm64 \
+            nginx-geoip2-arm64-test:local \
+            sh -c '
+              set -eu
+
+              test -s /usr/lib/nginx/modules/ngx_http_geoip_module.so
+              test -s /usr/lib/nginx/modules/ngx_http_geoip2_module.so
+
+              nginx -t
+              nginx -V
+            '
