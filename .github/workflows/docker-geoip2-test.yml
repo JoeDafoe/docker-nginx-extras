@@ -1,0 +1,39 @@
+name: Test NGINX GeoIP2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test GeoIP2
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: nginx-geoip2-test:local
+
+      - name: Verify modules
+        run: |
+          docker run --rm nginx-geoip2-test:local sh -c '
+            set -eu
+            test -s /usr/lib/nginx/modules/ngx_http_geoip_module.so
+            test -s /usr/lib/nginx/modules/ngx_http_geoip2_module.so
+            nginx -V
+            nginx -t
+          '
